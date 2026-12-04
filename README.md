@@ -46,6 +46,7 @@ db/schema.sql                     script idempotente gerado das migrations (veri
 - O `OutboxRelay` publica em ordem, com *publisher confirms*, na exchange topic `fiapx.events` (routing key = tipo do evento).
   As linhas são travadas com `FOR UPDATE SKIP LOCKED`, então várias réplicas podem rodar o relay sem publicar duas vezes.
   Falha no broker: a mensagem continua pendente, `attempts` é incrementado e o relay faz backoff exponencial.
+- Publicação com `mandatory`: sem fila vinculada, o evento continua na outbox em vez de ser descartado.
 - As exchanges (`fiapx.events`, `fiapx.dlx`) são declaradas de forma idempotente ao abrir o canal.
 
 ## Configuração
@@ -66,7 +67,7 @@ Chaves canônicas da plataforma (as mesmas nos três serviços .NET). Credenciai
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Liga a exportação OTLP (ex.: `http://otel-lgtm:4317`) |
 | `OTEL_SERVICE_NAME` | `identity-service` | Nome do serviço nos traces |
 
-Endpoints: `GET /health/live` (sem dependências) e `GET /health/ready` (Postgres + RabbitMQ).
+Endpoints: `GET /health/live` (sem dependências) e `GET /health/ready` (exige o Postgres; RabbitMQ fora responde `200` com status `Degraded`, porque a outbox continua aceitando).
 
 ### Schema do banco (ADR-0009)
 

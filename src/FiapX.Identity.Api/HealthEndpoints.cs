@@ -5,7 +5,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace FiapX.Identity.Api;
 
-/// <summary>Kubernetes probes: liveness never touches dependencies, readiness checks Postgres and RabbitMQ.</summary>
+/// <summary>Kubernetes probes: liveness never touches dependencies, readiness requires Postgres and only reports RabbitMQ (Degraded, still 200).</summary>
 public static class HealthEndpoints
 {
     public static IEndpointRouteBuilder MapHealthEndpoints(this IEndpointRouteBuilder endpoints)

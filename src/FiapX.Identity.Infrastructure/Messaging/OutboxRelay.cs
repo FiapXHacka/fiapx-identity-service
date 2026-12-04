@@ -100,8 +100,12 @@ public sealed partial class OutboxRelay(
                         message.MarkPublished(timeProvider.GetUtcNow());
                         published++;
                     }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        break; // shutting down: record what was already confirmed, the rest stays pending
+                    }
 #pragma warning disable CA1031 // Any broker failure is recorded on the message and retried later.
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex)
 #pragma warning restore CA1031
                     {
                         message.RegisterFailedAttempt();
@@ -111,8 +115,9 @@ public sealed partial class OutboxRelay(
                     }
                 }
 
-                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                // Not cancellable: these messages are already in the broker, losing the marks would publish them again.
+                await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+                await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
 
                 if (published > 0)
                 {

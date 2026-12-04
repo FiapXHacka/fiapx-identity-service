@@ -19,8 +19,8 @@ public interface IMessagePublisher
 
 /// <summary>
 /// Publishes persistent messages to the <c>fiapx.events</c> topic exchange with publisher confirms.
-/// The exchanges are declared (idempotently) every time a channel is opened, so the service never
-/// depends on someone having created the topology before it.
+/// The exchanges are declared (idempotently) every time a channel is opened. The queues belong to the consumers
+/// (or the platform definitions): until one is bound, publishing fails and the event waits in the outbox.
 /// </summary>
 public sealed class RabbitMqPublisher(RabbitMqConnection connection, IOptions<RabbitMqOptions> options) : IMessagePublisher, IAsyncDisposable
 {
@@ -50,8 +50,9 @@ public sealed class RabbitMqPublisher(RabbitMqConnection connection, IOptions<Ra
                 Timestamp = new AmqpTimestamp(message.OccurredAt.ToUnixTimeSeconds()),
             };
 
-            // With publisher confirmation tracking enabled this awaits the broker's ack and throws on nack.
-            await channel.BasicPublishAsync(settings.Exchange, message.RoutingKey, mandatory: false,
+            // With publisher confirmation tracking enabled this awaits the broker's ack and throws on nack or,
+            // with mandatory, when no queue is bound: the event stays in the outbox instead of being dropped.
+            await channel.BasicPublishAsync(settings.Exchange, message.RoutingKey, mandatory: true,
                 properties, message.Body, cancellationToken).ConfigureAwait(false);
         }
         catch

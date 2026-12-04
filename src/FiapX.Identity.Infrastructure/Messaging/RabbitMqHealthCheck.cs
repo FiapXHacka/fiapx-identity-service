@@ -2,7 +2,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace FiapX.Identity.Infrastructure.Messaging;
 
-/// <summary>Readiness: the broker connection can be opened (the outbox still accepts writes when it cannot).</summary>
+/// <summary>Reports the broker with the registered failure status (Degraded): the outbox still accepts writes without it.</summary>
 internal sealed class RabbitMqHealthCheck(RabbitMqConnection connection) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
@@ -10,13 +10,13 @@ internal sealed class RabbitMqHealthCheck(RabbitMqConnection connection) : IHeal
         try
         {
             var conn = await connection.GetAsync(cancellationToken).ConfigureAwait(false);
-            return conn.IsOpen ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy("Connection is closed.");
+            return conn.IsOpen ? HealthCheckResult.Healthy() : new HealthCheckResult(context.Registration.FailureStatus, "Connection is closed.");
         }
-#pragma warning disable CA1031 // Any failure means "not ready".
+#pragma warning disable CA1031 // A health check reports failures instead of throwing.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            return HealthCheckResult.Unhealthy("Cannot connect to RabbitMQ.", ex);
+            return new HealthCheckResult(context.Registration.FailureStatus, "Cannot connect to RabbitMQ.", ex);
         }
     }
 }

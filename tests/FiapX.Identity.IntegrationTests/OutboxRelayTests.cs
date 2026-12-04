@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using FiapX.Identity.Application.Abstractions;
@@ -105,12 +106,7 @@ public sealed class OutboxRelayTests(PlatformFixture platform) : IAsyncLifetime
         var failingPublisher = Substitute.For<IMessagePublisher>();
         failingPublisher.PublishAsync(Arg.Any<OutgoingMessage>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("broker down"));
-        var relay = new OutboxRelay(
-            _factory.Services.GetRequiredService<IServiceScopeFactory>(),
-            failingPublisher,
-            TimeProvider.System,
-            _factory.Services.GetRequiredService<IOptions<OutboxRelayOptions>>(),
-            _factory.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<OutboxRelay>>());
+        var relay = CreateRelay(failingPublisher);
 
         var result = await relay.PublishPendingAsync(Ct);
 
@@ -119,6 +115,98 @@ public sealed class OutboxRelayTests(PlatformFixture platform) : IAsyncLifetime
         var message = await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().OutboxMessages.SingleAsync(Ct);
         message.PublishedAt.ShouldBeNull();
         message.Attempts.ShouldBe(1);
+    }
+
+    private OutboxRelay CreateRelay(IMessagePublisher publisher, int batchSize = 50) => new(
+        _factory.Services.GetRequiredService<IServiceScopeFactory>(),
+        publisher,
+        TimeProvider.System,
+        Options.Create(new OutboxRelayOptions { BatchSize = batchSize }),
+        _factory.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<OutboxRelay>>());
+
+    /// <summary>Two replicas: the first holds its rows locked (blocked in the broker) while the second runs.</summary>
+    [Fact]
+    public async Task Concurrent_relays_never_publish_the_same_message()
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            await RegisterUserWithEventAsync($"user{i}@example.com");
+        }
+
+        var sent = new ConcurrentQueue<string>();
+        var firstIsPublishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = Substitute.For<IMessagePublisher>();
+        blocked.PublishAsync(Arg.Any<OutgoingMessage>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            firstIsPublishing.TrySetResult();
+            await releaseFirst.Task;
+            sent.Enqueue(call.Arg<OutgoingMessage>().MessageId);
+        });
+        var free = Substitute.For<IMessagePublisher>();
+        free.PublishAsync(Arg.Any<OutgoingMessage>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            sent.Enqueue(call.Arg<OutgoingMessage>().MessageId);
+            return Task.CompletedTask;
+        });
+
+        var first = CreateRelay(blocked, batchSize: 2).PublishPendingAsync(Ct);
+        await firstIsPublishing.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        OutboxBatchResult second;
+        try
+        {
+            second = await CreateRelay(free).PublishPendingAsync(Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        }
+        finally
+        {
+            releaseFirst.SetResult();
+        }
+
+        (await first).Published.ShouldBe(2);
+        second.Published.ShouldBe(2, "the rows locked by the first relay are skipped, not waited for");
+        sent.Count.ShouldBe(4);
+        sent.Distinct().Count().ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task Shutdown_in_the_middle_of_a_batch_keeps_the_confirmed_messages_marked()
+    {
+        await RegisterUserWithEventAsync("first@example.com");
+        await RegisterUserWithEventAsync("second@example.com");
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var calls = 0;
+        var publisher = Substitute.For<IMessagePublisher>();
+        publisher.PublishAsync(Arg.Any<OutgoingMessage>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            if (++calls == 2)
+            {
+                await stopping.CancelAsync();
+                call.Arg<CancellationToken>().ThrowIfCancellationRequested();
+            }
+        });
+
+        var result = await CreateRelay(publisher).PublishPendingAsync(stopping.Token);
+
+        result.ShouldBe(new OutboxBatchResult(Published: 1, Failed: false));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var messages = await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().OutboxMessages.ToListAsync(Ct);
+        messages.Count(m => m.PublishedAt is not null).ShouldBe(1);
+        messages.Single(m => m.PublishedAt is null).Attempts.ShouldBe(0, "a shutdown is not a failed attempt");
+    }
+
+    [Fact]
+    public async Task Event_without_a_bound_queue_stays_in_the_outbox()
+    {
+        // Own exchange: no other test can have a queue bound to it.
+        await using var factory = new IdentityApiFactory(platform).WithWebHostBuilder(builder =>
+            builder.UseSetting("RabbitMq:Exchange", "fiapx.unrouted"));
+        await RegisterUserWithEventAsync("eva@example.com");
+
+        var result = await factory.Services.GetRequiredService<OutboxRelay>().PublishPendingAsync(Ct);
+
+        result.ShouldBe(new OutboxBatchResult(Published: 0, Failed: true));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        (await scope.ServiceProvider.GetRequiredService<IdentityDbContext>().OutboxMessages.SingleAsync(Ct)).PublishedAt.ShouldBeNull();
     }
 
     [Fact]
