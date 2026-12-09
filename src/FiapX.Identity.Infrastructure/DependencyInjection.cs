@@ -41,6 +41,9 @@ public static class DependencyInjection
 
         services.AddSingleton(sp => new CloudEventFactory(sp.GetRequiredService<TimeProvider>(), EventSource));
         services.AddScoped<IEventOutbox, EventOutbox>();
+        services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
 
         services.AddSingleton<RabbitMqConnection>();
         services.AddSingleton<IMessagePublisher, RabbitMqPublisher>();
