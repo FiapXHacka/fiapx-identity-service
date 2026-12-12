@@ -16,6 +16,7 @@ using RabbitMQ.Client;
 
 namespace FiapX.Identity.IntegrationTests;
 
+[Collection(SharedDatabase.Name)]
 public sealed class OutboxRelayTests(PlatformFixture platform) : IAsyncLifetime
 {
     private IdentityApiFactory _factory = null!;

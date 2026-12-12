@@ -21,8 +21,8 @@ Cliente ── API Gateway ── /auth/*, /.well-known/jwks.json ──▶ iden
 
 | Issue | Escopo | Situação |
 |---|---|---|
-| #1 | Scaffold: Clean Architecture, EF Core, outbox + relay, health, OpenTelemetry, CI + Sonar | este PR |
-| #2 | `POST /auth/register` | a fazer |
+| #1 | Scaffold: Clean Architecture, EF Core, outbox + relay, health, OpenTelemetry, CI + Sonar | feito |
+| #2 | `POST /auth/register` | feito |
 | #3 | `POST /auth/login` + JWKS | a fazer |
 | #4 | Relay publicando `user.registered` (a infraestrutura já existe) | a fazer |
 
@@ -68,6 +68,17 @@ Chaves canônicas da plataforma (as mesmas nos três serviços .NET). Credenciai
 | `OTEL_SERVICE_NAME` | `identity-service` | Nome do serviço nos traces |
 
 Endpoints: `GET /health/live` (sem dependências) e `GET /health/ready` (exige o Postgres; RabbitMQ fora responde `200` com status `Degraded`, porque a outbox continua aceitando).
+
+### `POST /auth/register` (ADR-0011)
+
+Corpo `{ "name", "email", "password" }`. Senha de 8 a 128 caracteres, guardada só como hash PBKDF2 do `PasswordHasher<T>`.
+O e-mail é gravado como digitado (só com trim) e conferido sem diferenciar maiúsculas pelo índice único `ux_users_email_lower`.
+
+| Resposta | Quando |
+|---|---|
+| `201` `{ "id", "name", "email" }` | cadastro feito; usuário e `user.registered` gravados na mesma transação |
+| `400` ProblemDetails | e-mail, nome ou senha inválidos, campo ausente ou JSON malformado |
+| `409` ProblemDetails | e-mail já cadastrado, com qualquer combinação de maiúsculas |
 
 ### Schema do banco (ADR-0009)
 
