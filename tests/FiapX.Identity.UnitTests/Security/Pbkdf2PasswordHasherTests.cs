@@ -28,4 +28,8 @@ public sealed class Pbkdf2PasswordHasherTests
     [Fact]
     public void Same_password_gets_a_different_salt_each_time() =>
         _hasher.Hash(Password).ShouldNotBe(_hasher.Hash(Password));
+
+    [Fact]
+    public void Missing_hash_never_verifies() =>
+        _hasher.Verify(null, Password).ShouldBeFalse();
 }
