@@ -24,7 +24,7 @@ Cliente ── API Gateway ── /auth/*, /.well-known/jwks.json ──▶ iden
 | #1 | Scaffold: Clean Architecture, EF Core, outbox + relay, health, OpenTelemetry, CI + Sonar | feito |
 | #2 | `POST /auth/register` | feito |
 | #3 | `POST /auth/login` + JWKS | a fazer |
-| #4 | Relay publicando `user.registered` (a infraestrutura já existe) | a fazer |
+| #4 | Relay publicando `user.registered`: teste de contrato, broker fora do ar, trace do publish | feito |
 
 ## Estrutura
 
@@ -35,7 +35,7 @@ src/
   FiapX.Identity.Infrastructure/  EF Core (Npgsql, snake_case), migrations, mensageria (CloudEvents, outbox, RabbitMQ)
   FiapX.Identity.Api/             Minimal API, health checks, OpenTelemetry
 tests/
-  FiapX.Identity.UnitTests/         domínio, envelope CloudEvents (contrato), opções
+  FiapX.Identity.UnitTests/         domínio, casos de uso, envelope CloudEvents, contrato contra o asyncapi.yaml, opções
   FiapX.Identity.IntegrationTests/  API real + Postgres e RabbitMQ via Testcontainers
 db/schema.sql                     script idempotente gerado das migrations (verificado no CI)
 ```
@@ -48,6 +48,17 @@ db/schema.sql                     script idempotente gerado das migrations (veri
   Falha no broker: a mensagem continua pendente, `attempts` é incrementado e o relay faz backoff exponencial.
 - Publicação com `mandatory`: sem fila vinculada, o evento continua na outbox em vez de ser descartado.
 - As exchanges (`fiapx.events`, `fiapx.dlx`) são declaradas de forma idempotente ao abrir o canal.
+- Broker fora do ar: o cadastro continua respondendo `201` (o evento fica na outbox), o `/health/ready` responde `200 Degraded`
+  e, quando o broker volta, o relay reconecta e publica sozinho (`BrokerOutageTests`, com RabbitMQ real derrubado e religado).
+- O span `user.registered publish` é filho do `traceparent` gravado no envelope: cadastro → publish → consumo ficam no mesmo trace.
+
+#### Teste de contrato (ADR-0006, ADR-0016)
+
+`tests/FiapX.Identity.UnitTests/Contracts/asyncapi.yaml` é uma **cópia idêntica** de
+[`fiapx/docs/contracts/asyncapi.yaml`](https://github.com/FiapXHacka/fiapx/blob/main/docs/contracts/asyncapi.yaml).
+Os testes carregam o payload da mensagem `UserRegistered` (com os `$ref` resolvidos) e validam com JSON Schema o evento
+gerado pelo serviço, o exemplo do contrato e o evento que chega na fila; eventos inválidos precisam ser recusados.
+Quando o contrato mudar no `fiapx`, copie o arquivo de novo (o `scripts/verify.sh` do workspace avisa com ⚠ se divergir).
 
 ## Configuração
 

@@ -5,7 +5,8 @@ using RabbitMQ.Client;
 namespace FiapX.Identity.Infrastructure.Messaging;
 
 /// <summary>A serialized CloudEvent ready to go to the broker.</summary>
-public sealed record OutgoingMessage(string MessageId, string Type, ReadOnlyMemory<byte> Body, DateTimeOffset OccurredAt)
+public sealed record OutgoingMessage(
+    string MessageId, string Type, ReadOnlyMemory<byte> Body, DateTimeOffset OccurredAt, string? TraceParent = null)
 {
     /// <summary>The routing key is the CloudEvent type (docs/architecture/04-mensageria.md).</summary>
     public string RoutingKey => Type;
@@ -32,7 +33,8 @@ public sealed class RabbitMqPublisher(RabbitMqConnection connection, IOptions<Ra
         ArgumentNullException.ThrowIfNull(message);
         var settings = options.Value;
 
-        using var activity = MessagingTelemetry.Source.StartActivity($"{message.Type} publish", ActivityKind.Producer);
+        ActivityContext.TryParse(message.TraceParent, traceState: null, out var parent);
+        using var activity = MessagingTelemetry.Source.StartActivity($"{message.Type} publish", ActivityKind.Producer, parent);
         activity?.SetTag("messaging.system", "rabbitmq");
         activity?.SetTag("messaging.destination.name", settings.Exchange);
         activity?.SetTag("messaging.message.id", message.MessageId);

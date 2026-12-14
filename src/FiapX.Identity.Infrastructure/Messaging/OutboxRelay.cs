@@ -95,7 +95,12 @@ public sealed partial class OutboxRelay(
                     try
                     {
                         await publisher.PublishAsync(
-                            new OutgoingMessage(message.Id.ToString(), message.Type, Encoding.UTF8.GetBytes(message.Payload), message.OccurredAt),
+                            new OutgoingMessage(
+                                message.Id.ToString(),
+                                message.Type,
+                                Encoding.UTF8.GetBytes(message.Payload),
+                                message.OccurredAt,
+                                message.ReadTraceParent()),
                             cancellationToken).ConfigureAwait(false);
                         message.MarkPublished(timeProvider.GetUtcNow());
                         published++;
