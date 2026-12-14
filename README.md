@@ -86,9 +86,12 @@ O e-mail é gravado como digitado (só com trim) e conferido sem diferenciar mai
   `dotnet ef migrations script --idempotent` e serve para revisão e para aplicar o schema fora da aplicação.
 - O CI falha se o modelo tiver mudanças sem migration (`dotnet ef migrations has-pending-model-changes`) ou se o
   `db/schema.sql` não tiver sido regenerado depois da última migration.
-- `Database__MigrateOnStartup=true` é seguro com várias réplicas subindo juntas: desde o EF Core 9 a aplicação
-  das migrations pega um lock no banco, e o provider Npgsql implementa esse lock com `LOCK TABLE` na tabela
-  `__EFMigrationsHistory`, então só uma réplica migra por vez e as outras encontram o schema já atualizado.
+- `Database__MigrateOnStartup=true` é seguro com várias réplicas subindo juntas porque `MigrationLock` envolve a
+  migração inteira num `pg_advisory_lock` de sessão. O lock nativo **não basta**: o Npgsql trava a
+  `__EFMigrationsHistory` dentro da transação, e o EF Core 10 faz commit a cada migration. O lock é solto entre uma
+  migration e outra, enquanto a lista de pendentes foi lida uma vez só. Com duas migrations pendentes, outra réplica
+  aplica a segunda nesse intervalo, e esta falha ao aplicá-la de novo ("column already exists"). Um teste de integração
+  roda 4 migrações simultâneas num banco vazio.
 
 ## Desenvolvimento
 
