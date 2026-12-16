@@ -20,6 +20,7 @@ public sealed class IdentityApiFactory(PlatformFixture platform, Action<IService
         builder.UseSetting("Database:MigrateOnStartup", "true");
         builder.UseSetting("Outbox:Enabled", "false");
         builder.UseSetting("Auth:Issuer", "http://localhost:8080");
+        builder.UseSetting("Auth:GenerateSigningKey", "true");
         if (configureServices is not null)
         {
             builder.ConfigureServices(configureServices);

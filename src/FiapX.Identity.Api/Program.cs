@@ -2,6 +2,7 @@ using FiapX.Identity.Api;
 using FiapX.Identity.Api.Auth;
 using FiapX.Identity.Application.Users;
 using FiapX.Identity.Infrastructure;
+using FiapX.Identity.Infrastructure.Security;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -16,15 +17,19 @@ builder.Logging.AddJsonConsole(options =>
 builder.Services.AddProblemDetails();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<RegisterUserHandler>();
+builder.Services.AddScoped<LoginHandler>();
 builder.Services.AddObservability(builder.Configuration, defaultServiceName: "identity-service");
 
 var app = builder.Build();
+
+_ = app.Services.GetRequiredService<SigningKeyProvider>();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
 app.MapHealthEndpoints();
 app.MapAuthEndpoints();
+app.MapWellKnownEndpoints();
 
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
 {

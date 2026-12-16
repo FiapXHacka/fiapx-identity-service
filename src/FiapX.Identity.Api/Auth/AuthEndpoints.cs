@@ -21,6 +21,7 @@ public static class AuthEndpoints
     {
         var auth = endpoints.MapGroup("/auth");
         auth.MapPost("/register", RegisterAsync).WithName("RegisterUser");
+        auth.MapPost("/login", LoginEndpoint.LoginAsync).WithName("Login");
         return endpoints;
     }
 
