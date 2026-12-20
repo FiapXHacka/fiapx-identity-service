@@ -11,7 +11,7 @@ Publica `user.registered` via outbox transacional.
 ## Platform overview
 
 ```
-Cliente ── API Gateway ── /auth/*, /.well-known/jwks.json ──▶ identity-service (este repo)
+Cliente ── API Gateway ── /auth/*, /.well-known/* ──▶ identity-service (este repo)
                                                                    │ identity_db (users, outbox_messages)
                                                                    └─ outbox relay ── user.registered ──▶ RabbitMQ (fiapx.events)
                                                                                                           └─▶ notification-service
@@ -23,7 +23,7 @@ Cliente ── API Gateway ── /auth/*, /.well-known/jwks.json ──▶ iden
 |---|---|---|
 | #1 | Scaffold: Clean Architecture, EF Core, outbox + relay, health, OpenTelemetry, CI + Sonar | feito |
 | #2 | `POST /auth/register` | feito |
-| #3 | `POST /auth/login` + JWKS | a fazer |
+| #3 | `POST /auth/login`, JWKS e OIDC discovery | feito |
 | #4 | Relay publicando `user.registered`: teste de contrato, broker fora do ar, trace do publish | feito |
 
 ## Estrutura
@@ -31,8 +31,8 @@ Cliente ── API Gateway ── /auth/*, /.well-known/jwks.json ──▶ iden
 ```
 src/
   FiapX.Identity.Domain/          entidade User e invariantes (sem dependências)
-  FiapX.Identity.Application/     portas (IEventOutbox) e eventos de integração
-  FiapX.Identity.Infrastructure/  EF Core (Npgsql, snake_case), migrations, mensageria (CloudEvents, outbox, RabbitMQ)
+  FiapX.Identity.Application/     casos de uso (cadastro, login), portas e eventos de integração
+  FiapX.Identity.Infrastructure/  EF Core (Npgsql, snake_case), migrations, mensageria (CloudEvents, outbox, RabbitMQ), hash e JWT
   FiapX.Identity.Api/             Minimal API, health checks, OpenTelemetry
 tests/
   FiapX.Identity.UnitTests/         domínio, casos de uso, envelope CloudEvents, contrato contra o asyncapi.yaml, opções
@@ -72,8 +72,11 @@ Chaves canônicas da plataforma (as mesmas nos três serviços .NET). Credenciai
 | `RabbitMq__Exchange` | `fiapx.events` | Exchange topic dos eventos |
 | `RabbitMq__DeadLetterExchange` | `fiapx.dlx` | Exchange de dead-letter |
 | `Outbox__Enabled` / `Outbox__PollInterval` / `Outbox__BatchSize` / `Outbox__MaxBackoff` | `true` / `00:00:01` / `50` / `00:00:30` | Relay da outbox |
-| `Auth__Issuer` | — | URL pública do emissor dos tokens (o gateway; `http://localhost:8080` localmente). Obrigatória a partir da #3 |
+| `Auth__Issuer` | — | Obrigatória. URL pública do emissor (o gateway; `http://localhost:8080` localmente), gravada no `iss` exatamente como configurada |
 | `Auth__Audience` | `fiapx-api` | Audiência dos tokens |
+| `Auth__SigningKeyPath` | — | Arquivo PEM com a chave privada RSA (PKCS#8 ou PKCS#1, ≥ 2048 bits). Na AWS, o segredo do Secrets Manager montado pelo CSI driver |
+| `Auth__GenerateSigningKey` | `false` | `true` gera uma chave em memória ao subir (docker-compose e testes; **só com uma réplica**, os tokens morrem no restart) |
+| `Auth__AccessTokenLifetime` | `01:00:00` | Validade do access token |
 | `Database__MigrateOnStartup` | `false` | `true` no docker-compose: aplica as migrations ao subir |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Liga a exportação OTLP (ex.: `http://otel-lgtm:4317`) |
 | `OTEL_SERVICE_NAME` | `identity-service` | Nome do serviço nos traces |
@@ -91,15 +94,39 @@ O e-mail é gravado como digitado (só com trim) e conferido sem diferenciar mai
 | `400` ProblemDetails | e-mail, nome ou senha inválidos, campo ausente ou JSON malformado |
 | `409` ProblemDetails | e-mail já cadastrado, com qualquer combinação de maiúsculas |
 
+### `POST /auth/login` (ADR-0011)
+
+Corpo `{ "email", "password" }`. O e-mail é conferido sem diferenciar maiúsculas (`lower(email)`, pelo índice único).
+
+| Resposta | Quando |
+|---|---|
+| `200` `{ "accessToken", "expiresIn" }` | JWT RS256 com `sub` (id), `email`, `name`, `iss`, `aud=fiapx-api`, `iat`/`nbf`/`exp`; `expiresIn` em segundos (3600) |
+| `400` ProblemDetails | e-mail ou senha ausentes/vazios, ou JSON malformado |
+| `401` ProblemDetails | credenciais inválidas: a mesma resposta para e-mail inexistente e senha errada (o hash é calculado nos dois casos) |
+
+### Chave de assinatura, JWKS e discovery
+
+- `GET /.well-known/openid-configuration`: `issuer`, `jwks_uri` (montado a partir do host da requisição) e
+  `id_token_signing_alg_values_supported: ["RS256"]`. É o `MetadataAddress` que o video-api e o notification usam.
+- `GET /.well-known/jwks.json`: `{ "keys": [ { "kty", "use": "sig", "alg": "RS256", "kid", "n", "e" } ] }`, só a parte pública.
+- O `kid` é o thumbprint RFC 7638 (base64url) da chave pública: a mesma chave dá sempre o mesmo `kid` em qualquer réplica.
+- Uma chave por vez: o JWKS publica só a chave atual. Rotação = trocar o segredo e reiniciar; tokens antigos ficam
+  inválidos (vivem no máximo 60 min).
+- Sem `Auth__SigningKeyPath` e sem `Auth__GenerateSigningKey=true` o serviço não sobe.
+- Gerar a chave para o Secrets Manager: `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing-key.pem`.
+
 ### Schema do banco (ADR-0009)
 
 - As **migrations do EF Core são a fonte da verdade**. O `db/schema.sql` é a saída de
   `dotnet ef migrations script --idempotent` e serve para revisão e para aplicar o schema fora da aplicação.
 - O CI falha se o modelo tiver mudanças sem migration (`dotnet ef migrations has-pending-model-changes`) ou se o
   `db/schema.sql` não tiver sido regenerado depois da última migration.
-- `Database__MigrateOnStartup=true` é seguro com várias réplicas subindo juntas: desde o EF Core 9 a aplicação
-  das migrations pega um lock no banco, e o provider Npgsql implementa esse lock com `LOCK TABLE` na tabela
-  `__EFMigrationsHistory`, então só uma réplica migra por vez e as outras encontram o schema já atualizado.
+- `Database__MigrateOnStartup=true` é seguro com várias réplicas subindo juntas porque `MigrationLock` envolve a
+  migração inteira num `pg_advisory_lock` de sessão. O lock nativo **não basta**: o Npgsql trava a
+  `__EFMigrationsHistory` dentro da transação, e o EF Core 10 faz commit a cada migration. O lock é solto entre uma
+  migration e outra, enquanto a lista de pendentes foi lida uma vez só. Com duas migrations pendentes, outra réplica
+  aplica a segunda nesse intervalo, e esta falha ao aplicá-la de novo ("column already exists"). Um teste de integração
+  roda 4 migrações simultâneas num banco vazio.
 
 ## Desenvolvimento
 

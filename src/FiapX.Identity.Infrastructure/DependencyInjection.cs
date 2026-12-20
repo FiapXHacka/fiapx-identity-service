@@ -44,6 +44,8 @@ public static class DependencyInjection
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        services.AddSingleton<SigningKeyProvider>();
+        services.AddSingleton<ITokenIssuer, JwtTokenIssuer>();
 
         services.AddSingleton<RabbitMqConnection>();
         services.AddSingleton<IMessagePublisher, RabbitMqPublisher>();
@@ -76,7 +78,7 @@ public static class DependencyInjection
         await using (scope.ConfigureAwait(false))
         {
             var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
-            await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+            await db.MigrateWithLockAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }
