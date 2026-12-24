@@ -11,4 +11,4 @@ data:
   RabbitMq__ClientName: "identity-service"
   RabbitMq__Exchange: "fiapx.events"
   RabbitMq__DeadLetterExchange: "fiapx.dlx"
-  Database__MigrateOnStartup: "false"
+  Database__MigrateOnStartup: "true"

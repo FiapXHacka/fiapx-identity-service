@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: identity-service
+          volumeMounts:
+            - name: jwt-signing-key
+              mountPath: /var/run/secrets/fiapx
+              readOnly: true
+      volumes:
+        - name: jwt-signing-key
+          secret:
+            secretName: identity-service-jwt-key
+            defaultMode: 0440

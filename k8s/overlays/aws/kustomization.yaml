@@ -8,5 +8,5 @@ resources:
   - externalsecret.yaml
 
 patches:
-  - path: serviceaccount-irsa.yaml
   - path: configmap-aws.yaml
+  - path: deployment-jwt.yaml
