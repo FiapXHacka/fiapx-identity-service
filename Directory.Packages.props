@@ -12,7 +12,7 @@
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.15" />
 
     <!-- Messaging -->
-    <PackageVersion Include="RabbitMQ.Client" Version="7.3.0" />
+    <PackageVersion Include="RabbitMQ.Client" Version="7.3.1" />
 
     <!-- Security -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
