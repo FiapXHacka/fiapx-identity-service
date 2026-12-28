@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-service
+spec:
+  template:
+    spec:
+      securityContext:
+        # The chiseled image runs as uid 1654; the group lets it read the 0440 key file (root-owned otherwise).
+        fsGroup: 1654
+      containers:
+        - name: identity-service
+          volumeMounts:
+            - name: jwt-signing-key
+              mountPath: /var/run/secrets/fiapx
+              readOnly: true
+      volumes:
+        - name: jwt-signing-key
+          secret:
+            secretName: identity-service-jwt-key
+            defaultMode: 0440
