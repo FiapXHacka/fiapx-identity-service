@@ -28,6 +28,23 @@ public sealed class OutboxMessage
         };
     }
 
+    public string? ReadTraceParent()
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(Payload);
+            return json.RootElement.ValueKind == JsonValueKind.Object
+                && json.RootElement.TryGetProperty("traceparent", out var traceParent)
+                && traceParent.ValueKind == JsonValueKind.String
+                    ? traceParent.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     public void MarkPublished(DateTimeOffset publishedAt) => PublishedAt = publishedAt;
 
     public void RegisterFailedAttempt() => Attempts++;

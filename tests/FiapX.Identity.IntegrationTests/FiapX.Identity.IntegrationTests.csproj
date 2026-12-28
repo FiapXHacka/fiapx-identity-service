@@ -15,11 +15,18 @@
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Testcontainers.RabbitMq" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="NJsonSchema" />
+    <PackageReference Include="YamlDotNet" />
     <PackageReference Include="coverlet.collector" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\FiapX.Identity.Api\FiapX.Identity.Api.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\FiapX.Identity.UnitTests\Contracts\AsyncApiContract.cs" Link="Contracts\AsyncApiContract.cs" />
+    <None Include="..\FiapX.Identity.UnitTests\Contracts\asyncapi.yaml" Link="Contracts\asyncapi.yaml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

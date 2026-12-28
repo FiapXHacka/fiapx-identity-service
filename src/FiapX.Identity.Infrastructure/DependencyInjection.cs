@@ -78,7 +78,7 @@ public static class DependencyInjection
         await using (scope.ConfigureAwait(false))
         {
             var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
-            await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+            await db.MigrateWithLockAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }
