@@ -5,6 +5,9 @@ metadata:
 spec:
   template:
     spec:
+      securityContext:
+        # The chiseled image runs as uid 1654; the group lets it read the 0440 key file (root-owned otherwise).
+        fsGroup: 1654
       containers:
         - name: identity-service
           volumeMounts:

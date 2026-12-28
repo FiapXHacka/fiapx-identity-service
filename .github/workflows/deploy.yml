@@ -29,6 +29,9 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build the commit that passed CI, not whatever main points to now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
@@ -84,11 +87,12 @@ jobs:
           IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
           cd k8s/overlays/aws
           kustomize edit set image fiapx-identity-service="$IMAGE"
-          kubectl apply -k .
-          if [ -n "$IRSA_ROLE_ARN" ]; then
-            kubectl -n fiapx annotate serviceaccount identity-service "eks.amazonaws.com/role-arn=$IRSA_ROLE_ARN" --overwrite
-          fi
           if [ -n "$AUTH_ISSUER" ]; then
-            kubectl -n fiapx set env deployment/identity-service "Auth__Issuer=$AUTH_ISSUER"
+            sed -i "s|^  Auth__Issuer: .*|  Auth__Issuer: \"${AUTH_ISSUER}\"|" configmap-aws.yaml
           fi
+          if [ -n "$IRSA_ROLE_ARN" ]; then
+            kustomize edit add patch --kind ServiceAccount --name identity-service \
+              --patch "[{\"op\":\"add\",\"path\":\"/metadata/annotations\",\"value\":{\"eks.amazonaws.com/role-arn\":\"${IRSA_ROLE_ARN}\"}}]"
+          fi
+          kubectl apply -k .
           kubectl -n fiapx rollout status deployment/identity-service --timeout=180s
