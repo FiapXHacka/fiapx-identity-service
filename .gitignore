@@ -9,3 +9,6 @@ coverage*.xml
 .DS_Store
 .env
 appsettings.Local.json
+
+# Merged coverage report (CI)
+coverage/
