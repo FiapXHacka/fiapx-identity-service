@@ -1,13 +1,16 @@
 using FiapX.Identity.Application.Abstractions;
 using FiapX.Identity.Infrastructure.Messaging;
 using FiapX.Identity.Infrastructure.Persistence;
+using FiapX.Identity.Infrastructure.RateLimiting;
 using FiapX.Identity.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using StackExchange.Redis;
 
 namespace FiapX.Identity.Infrastructure;
 
@@ -52,6 +55,9 @@ public static class DependencyInjection
         services.AddSingleton<OutboxRelay>();
         services.AddHostedService<OutboxRelayHost>();
 
+        AddRateLimiting(services, configuration);
+
+        // Redis stays out of /health/ready on purpose: it is disposable and the login limit fails open (ADR-0010).
         services.AddHealthChecks()
             .AddDbContextCheck<IdentityDbContext>("postgres", tags: [ReadyTag])
             // Degraded answers 200: a broker outage must not take every pod out of the load balancer, because the
@@ -59,6 +65,29 @@ public static class DependencyInjection
             .AddCheck<RabbitMqHealthCheck>("rabbitmq", HealthStatus.Degraded, [ReadyTag], TimeSpan.FromSeconds(2));
 
         return services;
+    }
+
+    private static void AddRateLimiting(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton<RateLimitMetrics>();
+        services.AddSingleton<IRateLimiter>(sp => new RedisFixedWindowRateLimiter(
+            sp.GetService<IConnectionMultiplexer>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<RateLimitMetrics>(),
+            sp.GetRequiredService<ILogger<RedisFixedWindowRateLimiter>>()));
+
+        var redis = configuration.GetConnectionString("Redis");
+        if (string.IsNullOrWhiteSpace(redis))
+        {
+            return; // no Redis: every limit fails open (and is counted as such)
+        }
+
+        var options = ConfigurationOptions.Parse(redis);
+        options.AbortOnConnectFail = false; // start (and keep serving) while Redis is down; it reconnects in the background
+        options.ConnectTimeout = 2000;
+        options.SyncTimeout = 500; // a slow Redis must not slow down the login: fail open quickly
+        options.AsyncTimeout = 500;
+        services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(options));
     }
 
     /// <summary>Starts the relay only when <c>Outbox:Enabled</c> is true.</summary>
