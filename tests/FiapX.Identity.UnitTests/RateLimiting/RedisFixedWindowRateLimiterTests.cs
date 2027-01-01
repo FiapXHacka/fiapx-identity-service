@@ -127,8 +127,8 @@ public sealed class RedisFixedWindowRateLimiterTests : IDisposable
         var database = Substitute.For<IDatabase>();
         database.ScriptEvaluateAsync(Arg.Any<string>(), Arg.Any<RedisKey[]?>(), Arg.Any<RedisValue[]?>(), Arg.Any<CommandFlags>())
             .Returns(
-                _ => throw new RedisConnectionException(ConnectionFailureType.UnableToConnect, "down"),
-                _ => throw new TimeoutException("slow"));
+                Task.FromException<RedisResult>(new RedisConnectionException(ConnectionFailureType.UnableToConnect, "down")),
+                Task.FromException<RedisResult>(new TimeoutException("slow")));
         var redis = Substitute.For<IConnectionMultiplexer>();
         redis.GetDatabase(Arg.Any<int>(), Arg.Any<object?>()).Returns(database);
         var limiter = Limiter(redis);
