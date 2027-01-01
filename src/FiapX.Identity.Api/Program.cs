@@ -18,6 +18,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<RegisterUserHandler>();
 builder.Services.AddScoped<LoginHandler>();
+builder.Services.AddLoginRateLimit(builder.Configuration);
 builder.Services.AddObservability(builder.Configuration, defaultServiceName: "identity-service");
 
 var app = builder.Build();

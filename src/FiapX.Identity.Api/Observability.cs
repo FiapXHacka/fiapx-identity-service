@@ -1,4 +1,5 @@
 using FiapX.Identity.Infrastructure.Messaging;
+using FiapX.Identity.Infrastructure.RateLimiting;
 using Npgsql;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
@@ -26,7 +27,8 @@ public static class Observability
             .WithMetrics(metrics => metrics
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
-                .AddRuntimeInstrumentation());
+                .AddRuntimeInstrumentation()
+                .AddMeter(RateLimitMetrics.MeterName));
 
         if (!string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
         {

@@ -25,6 +25,7 @@ Cliente ── API Gateway ── /auth/*, /.well-known/* ──▶ identity-ser
 | #2 | `POST /auth/register` | feito |
 | #3 | `POST /auth/login`, JWKS e OIDC discovery | feito |
 | #4 | Relay publicando `user.registered`: teste de contrato, broker fora do ar, trace do publish | feito |
+| #5 | Rate limit do login (5/min por IP + e-mail, Redis) | feito |
 
 ## Estrutura
 
@@ -32,11 +33,11 @@ Cliente ── API Gateway ── /auth/*, /.well-known/* ──▶ identity-ser
 src/
   FiapX.Identity.Domain/          entidade User e invariantes (sem dependências)
   FiapX.Identity.Application/     casos de uso (cadastro, login), portas e eventos de integração
-  FiapX.Identity.Infrastructure/  EF Core (Npgsql, snake_case), migrations, mensageria (CloudEvents, outbox, RabbitMQ), hash e JWT
+  FiapX.Identity.Infrastructure/  EF Core (Npgsql, snake_case), migrations, mensageria (CloudEvents, outbox, RabbitMQ), hash, JWT e rate limit (Redis)
   FiapX.Identity.Api/             Minimal API, health checks, OpenTelemetry
 tests/
   FiapX.Identity.UnitTests/         domínio, casos de uso, envelope CloudEvents, contrato contra o asyncapi.yaml, opções
-  FiapX.Identity.IntegrationTests/  API real + Postgres e RabbitMQ via Testcontainers
+  FiapX.Identity.IntegrationTests/  API real + Postgres, RabbitMQ e Redis via Testcontainers
 db/schema.sql                     script idempotente gerado das migrations (verificado no CI)
 ```
 
@@ -68,6 +69,9 @@ Chaves canônicas da plataforma (as mesmas nos três serviços .NET). Credenciai
 |---|---|---|
 | `ConnectionStrings__Postgres` | — | Obrigatória (`Host=…;Database=identity_db;Username=identity_svc;Password=…`) |
 | `RabbitMq__Uri` | — | Obrigatória (`amqp://user:pass@rabbitmq:5672/`) |
+| `ConnectionStrings__Redis` | — | Redis do rate limit (`redis:6379`; na AWS, `fiapx/redis` do `fiapx-infra-k8s`). Vazia: o limite falha aberto |
+| `RateLimiting__Login__PermitLimit` / `RateLimiting__Login__Window` | `5` / `00:01:00` | Tentativas de login por IP + e-mail por janela |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `false` | `true` atrás do gateway (Compose e AWS): o IP do cliente é a última entrada do `X-Forwarded-For` |
 | `RabbitMq__ClientName` | `identity-service` | Nome da conexão no RabbitMQ |
 | `RabbitMq__Exchange` | `fiapx.events` | Exchange topic dos eventos |
 | `RabbitMq__DeadLetterExchange` | `fiapx.dlx` | Exchange de dead-letter |
@@ -103,6 +107,19 @@ Corpo `{ "email", "password" }`. O e-mail é conferido sem diferenciar maiúscul
 | `200` `{ "accessToken", "expiresIn" }` | JWT RS256 com `sub` (id), `email`, `name`, `iss`, `aud=fiapx-api`, `iat`/`nbf`/`exp`; `expiresIn` em segundos (3600) |
 | `400` ProblemDetails | e-mail ou senha ausentes/vazios, ou JSON malformado |
 | `401` ProblemDetails | credenciais inválidas: a mesma resposta para e-mail inexistente e senha errada (o hash é calculado nos dois casos) |
+| `429` ProblemDetails + `Retry-After` | mais de 5 tentativas no minuto para o mesmo IP + e-mail, mesmo com a senha certa |
+
+#### Rate limit (ADR-0010)
+
+- **Janela fixa no Redis, compartilhada pelas réplicas:** uma chave por IP + e-mail e minuto, com `INCR` e expiração
+  no mesmo script Lua. Toda tentativa conta, certa ou errada, antes de a senha ser conferida.
+- **Chave:** SHA-256 do IP e do e-mail como o login compara (trim, sem diferenciar maiúsculas). O Redis não guarda e-mails.
+- **IP do cliente:** com `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, é a última entrada do `X-Forwarded-For`, a que o
+  gateway (API Gateway na AWS, Traefik no Compose) acrescenta. As entradas anteriores vêm do cliente e são ignoradas:
+  trocá-las não zera o limite (testado).
+- **Redis fora do ar ou lento (500 ms):** o login segue (falha aberta), com log `Warning` e a métrica
+  `fiapx.rate_limit.fail_open{policy=login}`. Recusas contam em `fiapx.rate_limit.rejected{policy=login}`. O Redis não
+  entra no `/health/ready`, porque é descartável.
 
 ### Chave de assinatura, JWKS e discovery
 

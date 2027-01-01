@@ -4,5 +4,7 @@ metadata:
   name: identity-service-config
 data:
   Auth__Issuer: "https://api.fiapx.local"
+  # The API Gateway appends the client IP to X-Forwarded-For; the login limit counts per that IP (ADR-0010).
+  ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
   Auth__SigningKeyPath: "/var/run/secrets/fiapx/jwt.pem"
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4317"
