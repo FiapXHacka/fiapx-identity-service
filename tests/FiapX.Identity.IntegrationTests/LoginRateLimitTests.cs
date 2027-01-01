@@ -2,9 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FiapX.Identity.Api.Auth;
+using FiapX.Identity.Infrastructure.Persistence;
 using FiapX.Identity.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
@@ -23,6 +25,7 @@ public sealed class LoginRateLimitTests(PlatformFixture platform) : IAsyncDispos
     // Frozen clock: every attempt of a test falls in the same window, even when the test crosses a minute boundary.
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
     private readonly List<WebApplicationFactory<Program>> _factories = [];
+    private WebApplicationFactory<Program>? _started;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -30,6 +33,16 @@ public sealed class LoginRateLimitTests(PlatformFixture platform) : IAsyncDispos
 
     public async ValueTask DisposeAsync()
     {
+        // Registering leaves a pending user.registered in the shared outbox; a relay started by a later test would
+        // publish it. Clean up like the other test classes do.
+        if (_started is not null)
+        {
+            await using var scope = _started.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+            await db.OutboxMessages.ExecuteDeleteAsync(CancellationToken.None);
+            await db.Users.ExecuteDeleteAsync(CancellationToken.None);
+        }
+
         foreach (var factory in _factories)
         {
             await factory.DisposeAsync();
@@ -47,7 +60,9 @@ public sealed class LoginRateLimitTests(PlatformFixture platform) : IAsyncDispos
             configure?.Invoke(builder);
         });
         _factories.Add(factory);
-        return factory.CreateClient();
+        var client = factory.CreateClient();
+        _started ??= factory;
+        return client;
     }
 
     private static async Task<HttpResponseMessage> LoginAsync(HttpClient client, string email, string password, string? forwardedFor = "203.0.113.7")
